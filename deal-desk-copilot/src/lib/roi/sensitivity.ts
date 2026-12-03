@@ -26,8 +26,10 @@ const CANDIDATES: Path[] = [
   ["time", "annualSalary"],
   ["costAvoided", "toolsReplaced"],
   ["costAvoided", "hiresAvoided"],
+  ["costAvoided", "contractorSpendCut"],
   ["revenue", "extraOpportunitiesPerYear"],
   ["offer", "pricePerSeatAnnual"],
+  ["offer", "seats"],
   ["offer", "flatAnnualFee"],
 ];
 

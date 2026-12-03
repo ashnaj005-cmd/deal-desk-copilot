@@ -137,6 +137,18 @@ describe("sensitivity", () => {
     expect(report.flagged).toBe(false);
   });
 
+  it("stress-tests contractor spend and seat count", () => {
+    const deal: DealInputs = {
+      ...SDR_DEAL,
+      costAvoided: { toolsReplaced: 0, hiresAvoided: 0, contractorSpendCut: 24_000 },
+    };
+    const inputs = sensitivity(deal).rows.map((r) => r.input);
+    expect(inputs).toContain("costAvoided.contractorSpendCut");
+    expect(inputs).toContain("offer.seats");
+    const contractor = sensitivity(deal).rows.find((r) => r.input === "costAvoided.contractorSpendCut")!;
+    expect(contractor.low!).toBeGreaterThan(contractor.base!); // less savings -> slower payback
+  });
+
   it("flags a thin deal whose conservative payback can pass 12 months", () => {
     const thin = { ...SDR_DEAL, time: { ...SDR_DEAL.time!, hoursSavedPerWeek: 2 } };
     const report = sensitivity(thin);
