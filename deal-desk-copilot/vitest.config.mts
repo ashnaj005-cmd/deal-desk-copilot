@@ -3,5 +3,8 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  test: { include: ["src/**/*.test.ts", "fixtures/**/*.test.ts"] },
+  test: {
+    include: ["src/**/*.test.ts", "fixtures/**/*.test.ts"],
+    exclude: ["**/node_modules/**", "**/*.live.test.ts"],
+  },
 });

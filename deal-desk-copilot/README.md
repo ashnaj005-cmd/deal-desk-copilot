@@ -18,7 +18,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 | --- | --- | --- |
 | 0 | Research and spec | Done |
 | 1 | Repo, ROI engine with tests, 5 mock transcripts | **Done** |
-| 2 | Paste notes → AI extraction → assumptions table → narrative | Next |
+| 2 | Paste notes → AI extraction → assumptions table → results | **Core flow done** (narrative next) |
 | 3 | PDF/Markdown export, GTM Brief input, CFO objection prep | Planned |
 | 4 | Deploy, demo video, launch | Planned |
 
@@ -26,8 +26,10 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 
 ```bash
 npm install
-npm test          # 37 tests: engine, assumptions guardrails, fixtures
-npm run dev       # http://localhost:3000 — engine preview on the mock deals
+cp .env.example .env.local   # add your ANTHROPIC_API_KEY
+npm test          # 80 tests: engine, guardrails, extraction scoring (API mocked, no key needed)
+npm run dev       # http://localhost:3000 — the full flow; /preview shows the engine on the mock deals
+npm run eval:live # optional: scores the real model on the 5 mock calls (uses your API key)
 ```
 
 ## How the ROI engine works
@@ -58,6 +60,23 @@ A **sensitivity check** moves each input ±25% and flags the case if conservativ
 - not confirmed by the seller
 - tagged as a quote with no quote, or as a benchmark with no citation
 
+## How extraction works
+
+`src/lib/extract/` turns notes into assumption rows. The model proposes the rows, and code decides which ones to keep.
+
+1. `/api/extract` asks Claude for structured output: for each input, a value, a unit, the exact quote, and an optional formula.
+2. `verify.ts` checks every row in code. A row drops to **missing** when:
+   - its quote isn't in the notes word for word
+   - the quote doesn't state the number
+   - its formula doesn't equal the value
+   - its formula uses a number the quote doesn't state (the only constants allowed are 5 workdays/week, 12, 52, and 100)
+
+   Vague words like "a few", "a couple", and "double" never count as numbers.
+3. The seller confirms or edits each row. The offer comes from the seller's form, and a warning shows if the notes state different terms. **Build business case** stays disabled until `findProblems()` returns nothing.
+4. The results view runs `buildBusinessCase()` and `sensitivity()`.
+
+`fixtures/extraction.test.ts` scores extraction against the answer keys with the API mocked. It checks four things: the values match, every quote is verbatim, the messy call's five missing inputs are flagged, and no "must not use" claim becomes a number. The canned outputs include traps the verifier has to catch. These tests cover the pipeline, not the model. `npm run eval:live` measures the model itself.
+
 ## Mock deals
 
 `fixtures/transcripts/` has five fictional discovery calls. `fixtures/answer-keys.ts` has the correct extraction for each one, with the exact source quote for every value. Phase 2 will use these to score the AI.
@@ -75,12 +94,15 @@ The messy call is there on purpose. The buyer says "this could double our pipeli
 ## Project layout
 
 ```
-src/lib/roi/        ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
-src/lib/format.ts   Currency, percent, and month formatting
-src/app/page.tsx    Phase 1 engine preview
-fixtures/           Mock transcripts and answer keys (+ tests)
+src/lib/roi/            ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
+src/lib/extract/        Claude extraction, code verification, offer cross-check, scoring (+ tests)
+src/lib/format.ts       Currency, percent, and month formatting
+src/app/page.tsx        Notes → confirm assumptions → business case
+src/app/api/extract/    Extraction API route (+ tests)
+src/app/preview/        Phase 1 engine preview
+fixtures/               Mock transcripts, answer keys, canned model outputs (+ tests)
 ```
 
 ## Stack
 
-Next.js, TypeScript, Tailwind, Vitest. The Claude API comes in with Phase 2 (copy `.env.example` to `.env.local`).
+Next.js, TypeScript, Tailwind, Vitest. Claude API (`claude-opus-5-5`, structured outputs) via `@anthropic-ai/sdk`, with Zod schemas.
