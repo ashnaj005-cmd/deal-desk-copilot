@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Driver } from "../roi/assumptions";
+import { UserFacingError } from "./errors";
 import { ALLOWED_CONSTANTS } from "./formula";
 import { KEY_META, keysFor } from "./keys";
 import { ExtractionSchema } from "./schema";
@@ -11,9 +12,9 @@ export const EXTRACTION_MODEL = "claude-opus-5-5";
 /** Only the part of the SDK client we use, so tests can pass a fake. */
 export type ExtractionClient = Pick<Anthropic, "beta">;
 
-export class ExtractionError extends Error {
+export class ExtractionError extends UserFacingError {
   constructor(message: string) {
-    super(message);
+    super(message, 502);
     this.name = "ExtractionError";
   }
 }

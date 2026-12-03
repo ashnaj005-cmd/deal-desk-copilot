@@ -18,7 +18,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 | --- | --- | --- |
 | 0 | Research and spec | Done |
 | 1 | Repo, ROI engine with tests, 5 mock transcripts | **Done** |
-| 2 | Paste notes → AI extraction → assumptions table → results | **Core flow done** (narrative next) |
+| 2 | Paste notes → AI extraction → assumptions table → results → CFO narrative | **Done** |
 | 3 | PDF/Markdown export, GTM Brief input, CFO objection prep | Planned |
 | 4 | Deploy, demo video, launch | Planned |
 
@@ -27,7 +27,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 ```bash
 npm install
 cp .env.example .env.local   # add your ANTHROPIC_API_KEY
-npm test          # 80 tests: engine, guardrails, extraction scoring (API mocked, no key needed)
+npm test          # 106 tests: engine, guardrails, extraction scoring, narrative checks (API mocked, no key needed)
 npm run dev       # http://localhost:3000 — the full flow; /preview shows the engine on the mock deals
 npm run eval:live # optional: scores the real model on the 5 mock calls (uses your API key)
 ```
@@ -77,6 +77,20 @@ A **sensitivity check** moves each input ±25% and flags the case if conservativ
 
 `fixtures/extraction.test.ts` scores extraction against the answer keys with the API mocked. It checks four things: the values match, every quote is verbatim, the messy call's five missing inputs are flagged, and no "must not use" claim becomes a number. The canned outputs include traps the verifier has to catch. These tests cover the pipeline, not the model. `npm run eval:live` measures the model itself.
 
+## How the narrative works
+
+`src/lib/narrative/` writes the CFO narrative without letting the AI write a number.
+
+1. `/api/narrative` reruns the engine on the server from the confirmed rows. It refuses the request if `findProblems()` reports anything and never takes numbers from the browser.
+2. Claude gets a list of placeholders (`{{conservative.payback}} = 10.7 months`, `{{input.time.users}} = 6` with the buyer's quote, and so on) and writes the prose using only those.
+3. `checkNarrative()` rejects a draft that:
+   - writes a digit anywhere ("$56K", "3x", "Q4")
+   - uses a number word ("twelve", "half", "double")
+   - uses an unknown placeholder
+
+   A rejected draft gets one retry, with the reasons attached. If the retry also fails, the narrative is blocked rather than shown.
+4. Code fills in every placeholder. In the UI each number is highlighted and shows its source on hover, and "Copy as Markdown" gives the finished text. Changing any assumption clears the narrative.
+
 ## Mock deals
 
 `fixtures/transcripts/` has five fictional discovery calls. `fixtures/answer-keys.ts` has the correct extraction for each one, with the exact source quote for every value. Phase 2 will use these to score the AI.
@@ -96,9 +110,10 @@ The messy call is there on purpose. The buyer says "this could double our pipeli
 ```
 src/lib/roi/            ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
 src/lib/extract/        Claude extraction, code verification, offer cross-check, scoring (+ tests)
+src/lib/narrative/      CFO narrative: placeholders, numbers check, rendering (+ tests)
 src/lib/format.ts       Currency, percent, and month formatting
 src/app/page.tsx        Notes → confirm assumptions → business case
-src/app/api/extract/    Extraction API route (+ tests)
+src/app/api/            Extraction and narrative API routes (+ tests)
 src/app/preview/        Phase 1 engine preview
 fixtures/               Mock transcripts, answer keys, canned model outputs (+ tests)
 ```

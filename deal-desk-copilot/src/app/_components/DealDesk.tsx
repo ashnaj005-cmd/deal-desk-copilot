@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { crossCheckOffer, offerRows, type OfferForm } from "@/lib/extract/offer";
 import type { ReviewRow } from "@/lib/extract/verify";
+import type { RenderedNarrative } from "@/lib/narrative/check";
 import type { Driver } from "@/lib/roi";
 import type { Sample } from "../samples";
 import { AssumptionsTable } from "./AssumptionsTable";
@@ -21,6 +22,13 @@ export function DealDesk({ samples }: { samples: Sample[] }) {
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [narrative, setNarrative] = useState<RenderedNarrative | null>(null);
+
+  // The narrative describes one confirmed table. Any change to the table clears it.
+  const updateRows = (next: ReviewRow[]) => {
+    setRows(next);
+    setNarrative(null);
+  };
 
   async function extract() {
     setLoading(true);
@@ -34,7 +42,7 @@ export function DealDesk({ samples }: { samples: Sample[] }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Extraction failed (${res.status}).`);
       const offer = offerRows(form.offer);
-      setRows([...(data.rows as ReviewRow[]), ...offer]);
+      updateRows([...(data.rows as ReviewRow[]), ...offer]);
       setWarnings(crossCheckOffer(offer, data.offerFromNotes as ReviewRow[]));
       setDrivers(form.drivers);
       setStage("review");
@@ -56,12 +64,20 @@ export function DealDesk({ samples }: { samples: Sample[] }) {
           rows={rows}
           drivers={drivers}
           warnings={warnings}
-          onChange={setRows}
+          onChange={updateRows}
           onBack={() => setStage("input")}
           onBuild={() => setStage("results")}
         />
       )}
-      {stage === "results" && <ResultsView rows={rows} drivers={drivers} onBack={() => setStage("review")} />}
+      {stage === "results" && (
+        <ResultsView
+          rows={rows}
+          drivers={drivers}
+          narrative={narrative}
+          onNarrative={setNarrative}
+          onBack={() => setStage("review")}
+        />
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { formatMonths, formatPct, formatUsd } from "@/lib/format";
 import { KEY_META } from "@/lib/extract/keys";
 import type { ReviewRow } from "@/lib/extract/verify";
+import type { RenderedNarrative } from "@/lib/narrative/check";
 import {
   buildBusinessCase,
   DEFAULTS,
@@ -13,8 +14,21 @@ import {
   type AssumptionKey,
   type Driver,
 } from "@/lib/roi";
+import { NarrativePanel } from "./NarrativePanel";
 
-export function ResultsView({ rows, drivers, onBack }: { rows: ReviewRow[]; drivers: Driver[]; onBack: () => void }) {
+export function ResultsView({
+  rows,
+  drivers,
+  narrative,
+  onNarrative,
+  onBack,
+}: {
+  rows: ReviewRow[];
+  drivers: Driver[];
+  narrative: RenderedNarrative | null;
+  onNarrative: (n: RenderedNarrative | null) => void;
+  onBack: () => void;
+}) {
   const computed = useMemo(() => {
     try {
       const inputs = toDealInputs(rows, drivers);
@@ -143,6 +157,8 @@ export function ResultsView({ rows, drivers, onBack }: { rows: ReviewRow[]; driv
           ))}
         </ul>
       </section>
+
+      <NarrativePanel rows={rows} drivers={drivers} narrative={narrative} onNarrative={onNarrative} />
 
       {back}
     </div>

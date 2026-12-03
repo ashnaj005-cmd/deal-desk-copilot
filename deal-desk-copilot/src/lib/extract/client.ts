@@ -1,9 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { UserFacingError } from "./errors";
 import type { ExtractionClient } from "./extract";
 
-export class MissingApiKeyError extends Error {
+export class MissingApiKeyError extends UserFacingError {
   constructor() {
-    super("Set ANTHROPIC_API_KEY in .env.local to run extraction (see .env.example).");
+    super("Set ANTHROPIC_API_KEY in .env.local to use Claude (see .env.example).", 500);
     this.name = "MissingApiKeyError";
   }
 }
