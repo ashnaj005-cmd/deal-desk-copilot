@@ -8,6 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { extractAssumptions } from "../src/lib/extract/extract";
 import { scoreExtraction } from "../src/lib/extract/score";
+import { writeNarrative } from "../src/lib/narrative/narrative";
 import { ANSWER_KEYS } from "./answer-keys";
 
 try {
@@ -34,5 +35,12 @@ describe.skipIf(!hasKey)("live extraction eval", () => {
         failed.map((c) => `\n  FAIL ${c.name}${c.detail ? ` (${c.detail})` : ""}`).join(""),
     );
     expect(failed).toEqual([]);
+  });
+
+  it("writes a CFO narrative for the finance deal that passes the numbers check", async () => {
+    const key = ANSWER_KEYS.find((k) => k.id === "finance-close")!;
+    const out = await writeNarrative({ rows: key.assumptions, drivers: key.drivers }, client);
+    console.log(`narrative (attempts: ${out.attempts}):\n${out.markdown}`);
+    expect(out.sections.length).toBeGreaterThan(0);
   });
 });
