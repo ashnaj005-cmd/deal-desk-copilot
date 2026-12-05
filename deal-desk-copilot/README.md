@@ -18,7 +18,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 | --- | --- | --- |
 | 0 | Research and spec | Done |
 | 1 | Repo, ROI engine with tests, 5 mock transcripts | **Done** |
-| 2 | Paste notes → AI extraction → assumptions table → narrative | Next |
+| 2 | Paste notes → AI extraction → assumptions table → narrative | **Built**: unit tests pass; live eval on the 5 transcripts not yet run (needs `ANTHROPIC_API_KEY`) |
 | 3 | PDF/Markdown export, GTM Brief input, CFO objection prep | Planned |
 | 4 | Deploy, demo video, launch | Planned |
 
@@ -26,9 +26,26 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 
 ```bash
 npm install
-npm test          # 37 tests: engine, assumptions guardrails, fixtures
-npm run dev       # http://localhost:3000 — engine preview on the mock deals
+cp .env.example .env.local   # then add your ANTHROPIC_API_KEY (server-side only)
+npm test                     # 75 tests: engine, guardrails, fixtures, parsing, narrative number check, scoring
+npm run check:api            # one small Claude API call to confirm the key works
+npm run eval                 # live: Claude on the 5 mock transcripts, scored against the answer keys (costs money)
+npm run dev                  # http://localhost:3000
 ```
+
+## How Phase 2 works
+
+1. **Extraction** (`src/lib/ai/extract.ts`, `POST /api/extract`). Claude (`claude-opus-5-5`, structured output) returns one row per assumption with the number *as the buyer said it* (`1.5` per `day`, `$55,000` × `2` each, `25` percent) and an exact quote, or marks it missing. It never converts or multiplies.
+2. **Parsing** (`src/lib/extraction/parse.ts`, pure code). Each row is checked before the seller sees it:
+   - the quote must appear word for word in the notes, or the number is dropped;
+   - vague quotes ("a few hours", "a couple more deals") stay missing even if the AI put a number on them;
+   - a warning appears if the number isn't written in the quote;
+   - code does the unit math (per day × 5 workdays, per month × 12, × count, % → share) and shows the derivation. Conversions that need judgment (hours per month, salary per week) are left for the seller.
+3. **Assumptions table** (`src/app/workspace.tsx`). Every row starts unconfirmed. The seller edits, fills, confirms, adds or removes rows and toggles value drivers. `toDealInputs()` is still the only way into the engine.
+4. **Narrative** (`src/lib/ai/narrative.ts`, `POST /api/narrative`). The server re-runs the engine from the confirmed rows (it never trusts client-sent results) and builds the results table (`src/lib/narrative/results-table.ts`). Claude writes the narrative from that table only.
+5. **Number check** (`src/lib/narrative/check.ts`). Every number in the narrative must match a figure in the results table: dollars against dollars, percents against percents, exact after formatting (so `$75k` = `$75,000`, but `$22,000` ≠ `$22,310`). Spelled-out quantities ("double", "twelve") are rejected. If anything fails, Claude gets one retry with the bad numbers listed; if it still fails, the narrative is shown as **Rejected** with the numbers highlighted.
+
+The API key is read only in server code (`src/lib/ai/client.ts`); the SDK is not in the browser bundle.
 
 ## How the ROI engine works
 
@@ -60,7 +77,7 @@ A **sensitivity check** moves each input ±25% and flags the case if conservativ
 
 ## Mock deals
 
-`fixtures/transcripts/` has five fictional discovery calls. `fixtures/answer-keys.ts` has the correct extraction for each one, with the exact source quote for every value. Phase 2 will use these to score the AI.
+`fixtures/transcripts/` has five fictional discovery calls. `fixtures/answer-keys.ts` has the correct extraction for each one, with the exact source quote for every value. `fixtures/scoring.ts` scores an extraction against them; `npm run eval` runs Claude on all five.
 
 | Deal | Drivers | Conservative payback | Conservative 3-yr ROI | Sensitivity |
 | --- | --- | --- | --- | --- |
@@ -75,12 +92,16 @@ The messy call is there on purpose. The buyer says "this could double our pipeli
 ## Project layout
 
 ```
-src/lib/roi/        ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
-src/lib/format.ts   Currency, percent, and month formatting
-src/app/page.tsx    Phase 1 engine preview
-fixtures/           Mock transcripts and answer keys (+ tests)
+src/lib/roi/          ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
+src/lib/extraction/   Extraction schema, field catalog, quote checks and unit conversion (+ tests)
+src/lib/narrative/    Results table, narrative schema, number check (+ tests)
+src/lib/ai/           Server-only Claude calls (extraction, narrative)
+src/lib/numbers.ts    Finds numbers in prose (shared by both checks)
+src/app/api/          Route handlers: /api/extract, /api/narrative
+src/app/workspace.tsx Paste notes → confirm assumptions → business case → narrative
+fixtures/             Mock transcripts, answer keys, scoring (+ tests), live eval
 ```
 
 ## Stack
 
-Next.js, TypeScript, Tailwind, Vitest. The Claude API comes in with Phase 2 (copy `.env.example` to `.env.local`).
+Next.js, TypeScript, Tailwind, Vitest, Anthropic TypeScript SDK, Zod.
