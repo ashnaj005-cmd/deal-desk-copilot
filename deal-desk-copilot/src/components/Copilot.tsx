@@ -24,13 +24,22 @@ const inScope = (a: ExtractedAssumption, drivers: Driver[]) => {
   return group === "offer" || drivers.includes(group as Driver);
 };
 
+const CODE_KEY = "deal-desk-access-code";
+
+class AccessCodeError extends Error {}
+
 async function post<T>(url: string, body: unknown): Promise<T> {
+  const code = typeof window !== "undefined" ? localStorage.getItem(CODE_KEY) : null;
   const res = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(code ? { "x-access-code": code } : {}) },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.code === "access_code_required") {
+    if (code) localStorage.removeItem(CODE_KEY);
+    throw new AccessCodeError(code ? "That access code didn't work." : "This demo needs an access code.");
+  }
   if (!res.ok) {
     const extra = Array.isArray(data.problems) ? ` ${data.problems.join(" ")}` : "";
     throw new Error((data.error ?? `Request failed (${res.status}).`) + extra);
@@ -51,6 +60,8 @@ export function Copilot({ samples }: { samples: Sample[] }) {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
+  const [needCode, setNeedCode] = useState(false);
+  const [codeInput, setCodeInput] = useState("");
   const [narrative, setNarrative] = useState<NarrativeData | null>(null);
   const [objections, setObjections] = useState<ObjectionsData | null>(null);
 
@@ -80,6 +91,19 @@ export function Copilot({ samples }: { samples: Sample[] }) {
     state: stepState(i),
   }));
 
+  function fail(err: unknown, fallback: string) {
+    if (err instanceof AccessCodeError) setNeedCode(true);
+    setError(err instanceof Error ? err.message : fallback);
+  }
+
+  function saveCode() {
+    if (!codeInput.trim()) return;
+    localStorage.setItem(CODE_KEY, codeInput.trim());
+    setCodeInput("");
+    setNeedCode(false);
+    setError(null);
+  }
+
   /** Any change to the inputs invalidates what the AI wrote from them. */
   function clearOutputs() {
     setNarrative(null);
@@ -107,7 +131,7 @@ export function Copilot({ samples }: { samples: Sample[] }) {
       setDrivers(data.drivers);
       setEditingNotes(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Extraction failed.");
+      fail(err, "Extraction failed.");
     } finally {
       setBusy(null);
     }
@@ -141,7 +165,7 @@ export function Copilot({ samples }: { samples: Sample[] }) {
     try {
       set(await post<T>(url, requestBody()));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed.");
+      fail(err, "Request failed.");
     } finally {
       setBusy(null);
     }
@@ -280,12 +304,39 @@ export function Copilot({ samples }: { samples: Sample[] }) {
             </section>
           )}
 
-          {error && (
-            <div role="alert">
-              <Callout tone="bad" title="Something went wrong">
-                {error}
-              </Callout>
-            </div>
+          {needCode ? (
+            <Card title="Access code">
+              <p className="text-sm text-muted">
+                {error} Enter the code you were given, then run the step again.
+              </p>
+              <form
+                className="mt-3 flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveCode();
+                }}
+              >
+                <input
+                  type="password"
+                  autoComplete="off"
+                  aria-label="Access code"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  className="w-56 rounded-lg border border-line-strong px-3 py-2 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent-soft"
+                />
+                <Button type="submit" disabled={!codeInput.trim()}>
+                  Save code
+                </Button>
+              </form>
+            </Card>
+          ) : (
+            error && (
+              <div role="alert">
+                <Callout tone="bad" title="Something went wrong">
+                  {error}
+                </Callout>
+              </div>
+            )
           )}
 
           {extraction && (

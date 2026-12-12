@@ -20,14 +20,14 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 | 1 | Repo, ROI engine with tests, 5 mock transcripts | **Done** |
 | 2 | Paste notes → AI extraction → assumptions table → narrative | **Done** |
 | 3 | PDF/Markdown export, GTM Brief input, CFO objection prep, UI redesign | **Done** |
-| 4 | Deploy, demo video, launch | Planned |
+| 4 | Deploy, demo video, launch | **In progress**: spend protection, demo video and launch kit done; deploy next |
 
 ## Run it
 
 ```bash
 npm install
 cp .env.example .env.local   # then add DEAL_DESK_ANTHROPIC_KEY
-npm test          # 69 tests: engine, guardrails, extraction, narrative check, export
+npm test          # 76 tests: engine, guardrails, extraction, narrative check, export
 npm run dev       # http://localhost:3000 — paste notes → business case
 npm run eval      # live: runs Claude on the 5 mock calls and scores against the answer keys
 ```
@@ -72,6 +72,22 @@ The number check matches values, not meanings. A number that happens to equal so
 
 Current result: **5/5 transcripts, every input correct**, held across repeated runs. The messy call leaves all 5 vague inputs blank and lists "double our pipeline" as not used.
 
+
+## Deploy (Vercel)
+
+1. Go to vercel.com/new and import this repository. Set **Root Directory** to `deal-desk-copilot`. The framework (Next.js) is detected automatically.
+2. Add these environment variables (Production):
+   - `DEAL_DESK_ANTHROPIC_KEY`: use a key made just for this deployment, so you can revoke it on its own.
+   - `DEAL_DESK_ACCESS_CODE` (optional): visitors must enter this before any AI step runs. Set it if you'll share the link beyond people you're talking to directly.
+   - `DEAL_DESK_RATE_LIMIT` / `DEAL_DESK_DAILY_CAP` (optional): defaults are 30 AI calls per visitor per hour and 300 per server instance per day.
+3. Deploy. Vercel builds the production branch (`main`) and gives every other branch a preview URL.
+4. In the Claude Console, set a **monthly spend limit** on the workspace that owns the key. The in-app limits are per server instance, so they slow abuse down but don't guarantee a ceiling. The spend limit does.
+
+Each AI route allows up to 60 seconds (`maxDuration`). Extraction usually takes 10–20 seconds.
+
+## Demo and launch
+
+`docs/demo.mp4` is a 67-second recording of the full flow. `docs/launch.md` has a voiceover script timed to it and a LinkedIn post.
 
 ## How the ROI engine works
 
@@ -119,7 +135,7 @@ The messy call is there on purpose. The buyer says "this could double our pipeli
 
 ```
 src/lib/roi/          ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
-src/lib/ai/           Claude client, extraction + guardrails, fact sheet + narrative check (+ tests)
+src/lib/ai/           Claude client, extraction + guardrails, fact sheet + narrative check, spend guard (+ tests)
 src/app/api/          /api/extract, /api/narrative, /api/objections (server-only key)
 src/components/       Flow UI: cards, assumptions table, case, outputs, print layout, primitives
 src/app/page.tsx      Main flow: paste notes → confirm → case → narrative
@@ -128,6 +144,7 @@ src/lib/export.ts     Markdown export (+ tests)
 src/lib/format.ts     Currency, percent, and month formatting
 fixtures/             Mock transcripts, answer keys, scorer (+ tests)
 scripts/              Live extraction eval
+docs/                 Demo video and launch kit
 ```
 
 ## Stack
