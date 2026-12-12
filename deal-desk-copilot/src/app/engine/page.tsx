@@ -20,7 +20,7 @@ export default function Home() {
         Phase 1 · engine preview
       </p>
       <h1 className="mt-2 text-3xl font-semibold">Deal Desk Copilot</h1>
-      <p className="mt-3 max-w-2xl text-neutral-600 dark:text-neutral-400">
+      <p className="mt-3 max-w-2xl text-neutral-600">
         Discovery notes in, a CFO-ready business case out. The AI handles the words, the code
         handles the math, and the seller confirms every number. Below, the deterministic engine
         runs on five mock discovery calls.
@@ -49,7 +49,7 @@ export default function Home() {
                     {SCENARIO_ORDER.map((name) => {
                       const s = result.scenarios[name];
                       return (
-                        <tr key={name} className="border-t border-neutral-200 dark:border-neutral-800">
+                        <tr key={name} className="border-t border-neutral-200">
                           <td className="py-2 capitalize">{name}</td>
                           <td className="py-2">{formatUsd(s.annualBenefit.total)}</td>
                           <td className="py-2">{formatMonths(s.paybackMonths)}</td>
@@ -60,7 +60,7 @@ export default function Home() {
                     })}
                   </tbody>
                 </table>
-                <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">
+                <p className="mt-3 text-sm text-neutral-600">
                   Cost of doing nothing: {formatUsd(result.costOfInactionMonthly)} a month.{" "}
                   {sens.flagged
                     ? `Flag: at ±25% on one input, conservative payback can reach ${formatMonths(sens.worstPaybackMonths)}.`
@@ -72,7 +72,7 @@ export default function Home() {
             const problems =
               err instanceof AssumptionError ? err.problems : findProblems(key.assumptions, key.drivers);
             body = (
-              <div className="mt-4 rounded-md bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+              <div className="mt-4 rounded-md bg-amber-50 p-4 text-sm text-amber-900">
                 <p className="font-medium">Blocked: the seller needs to fill these in first.</p>
                 <ul className="mt-2 list-disc pl-5">
                   {problems.map((p) => (
@@ -83,7 +83,7 @@ export default function Home() {
             );
           }
           return (
-            <section key={key.id} className="rounded-lg border border-neutral-200 p-5 dark:border-neutral-800">
+            <section key={key.id} className="rounded-lg border border-neutral-200 p-5">
               <h2 className="text-lg font-semibold">{key.id}</h2>
               <p className="text-sm text-neutral-500">fixtures/transcripts/{key.transcript}</p>
               {body}

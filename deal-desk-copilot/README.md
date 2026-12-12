@@ -19,7 +19,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 | 0 | Research and spec | Done |
 | 1 | Repo, ROI engine with tests, 5 mock transcripts | **Done** |
 | 2 | Paste notes → AI extraction → assumptions table → narrative | **Done** |
-| 3 | PDF/Markdown export, GTM Brief input, CFO objection prep | Planned |
+| 3 | PDF/Markdown export, GTM Brief input, CFO objection prep, UI redesign | **Done** |
 | 4 | Deploy, demo video, launch | Planned |
 
 ## Run it
@@ -27,7 +27,7 @@ Deal Desk Copilot helps AEs turn messy discovery notes into a one-page business 
 ```bash
 npm install
 cp .env.example .env.local   # then add DEAL_DESK_ANTHROPIC_KEY
-npm test          # 61 tests: engine, guardrails, extraction post-processing, narrative check
+npm test          # 69 tests: engine, guardrails, extraction, narrative check, export
 npm run dev       # http://localhost:3000 — paste notes → business case
 npm run eval      # live: runs Claude on the 5 mock calls and scores against the answer keys
 ```
@@ -51,6 +51,15 @@ npm run eval      # live: runs Claude on the 5 mock calls and scores against the
    - On a failure it retries once. If it still fails, the UI marks the narrative **Do not send**.
 
 The number check matches values, not meanings. A number that happens to equal some fact on the sheet (say, 90 when the aggressive adoption is 90%) passes, so it catches invented and derived numbers but not a real number used in the wrong place.
+
+## Phase 3
+
+- **GTM Brief input.** Paste the account brief from GTM Brief into an optional box. The narrative and objection prompts use it as context, such as the CFO's priorities or a past failed rollout. It is never a source of numbers: any number taken from it fails the fact-sheet check.
+- **CFO objection prep** (`src/lib/ai/objections.ts`). Claude writes the 4–6 questions this CFO is most likely to ask and an answer for each. Each answer cites fact-sheet lines, including a new per-input stress test such as "payback if hours saved is 25% lower". Every objection and answer goes through the same number check, and any that fail are dropped, with a count shown.
+- **Export** (`src/lib/export.ts`, `src/components/OnePager.tsx`).
+  - **Download Markdown**, or **Save as PDF**, which opens the browser's print dialog with a print-only layout of about 2 pages: KPIs, narrative, scenarios, every assumption with its source, the stress test, and the CFO questions.
+  - Export is blocked until the narrative passes the number check.
+- **UI.** Clean SaaS style: Inter, white cards on a light-gray canvas, one indigo accent, a step tracker, the case card pinned beside the assumptions table, and collapsible objection answers. The design tokens live in `src/app/globals.css`, and the shared UI pieces in `src/components/ui.tsx`.
 
 ### Extraction eval
 
@@ -111,10 +120,11 @@ The messy call is there on purpose. The buyer says "this could double our pipeli
 ```
 src/lib/roi/          ROI engine, scenarios, sensitivity, assumptions guardrails (+ tests)
 src/lib/ai/           Claude client, extraction + guardrails, fact sheet + narrative check (+ tests)
-src/app/api/          /api/extract and /api/narrative route handlers (server-only key)
-src/components/       Copilot flow UI, minimal Markdown renderer
+src/app/api/          /api/extract, /api/narrative, /api/objections (server-only key)
+src/components/       Flow UI: cards, assumptions table, case, outputs, print layout, primitives
 src/app/page.tsx      Main flow: paste notes → confirm → case → narrative
 src/app/engine/       Phase 1 engine preview
+src/lib/export.ts     Markdown export (+ tests)
 src/lib/format.ts     Currency, percent, and month formatting
 fixtures/             Mock transcripts, answer keys, scorer (+ tests)
 scripts/              Live extraction eval

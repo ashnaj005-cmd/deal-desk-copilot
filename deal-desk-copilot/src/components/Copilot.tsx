@@ -2,17 +2,13 @@
 
 import { useMemo, useState } from "react";
 import type { ExtractedAssumption, ExtractionResult } from "@/lib/ai/extraction";
-import type { Fact } from "@/lib/ai/facts";
-import { formatMonths, formatPct, formatUsd } from "@/lib/format";
-import {
-  buildBusinessCase,
-  findProblems,
-  SCENARIO_ORDER,
-  sensitivity,
-  toDealInputs,
-  type Driver,
-} from "@/lib/roi";
-import { Markdown } from "./Markdown";
+import { buildMarkdown, exportFileName } from "@/lib/export";
+import { buildBusinessCase, findProblems, sensitivity, toDealInputs, type Driver } from "@/lib/roi";
+import { AssumptionsCard } from "./AssumptionsCard";
+import { CaseCard } from "./CaseCard";
+import { OnePager } from "./OnePager";
+import { ExportCard, NarrativeCard, ObjectionsCard, type NarrativeData, type ObjectionsData } from "./Outputs";
+import { Badge, Button, Callout, Card, cx, StepNav, type StepState } from "./ui";
 
 interface Sample {
   id: string;
@@ -20,18 +16,7 @@ interface Sample {
   text: string;
 }
 
-interface NarrativeResponse {
-  narrative: string;
-  check: { ok: boolean; unsupported: string[] };
-  attempts: number;
-  facts: Fact[];
-}
-
-const DRIVER_LABELS: Record<Driver, string> = {
-  time: "Time saved",
-  costAvoided: "Cost avoided",
-  revenue: "Revenue gained",
-};
+type Busy = "extract" | "narrative" | "objections" | null;
 
 /** Rows that belong to an active driver, plus the offer. */
 const inScope = (a: ExtractedAssumption, drivers: Driver[]) => {
@@ -53,52 +38,74 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
+const today = () => new Date().toISOString().slice(0, 10);
+
 export function Copilot({ samples }: { samples: Sample[] }) {
   const [notes, setNotes] = useState("");
+  const [brief, setBrief] = useState("");
+  const [showBrief, setShowBrief] = useState(false);
   const [dealName, setDealName] = useState("");
+  const [editingNotes, setEditingNotes] = useState(true);
   const [extraction, setExtraction] = useState<ExtractionResult | null>(null);
   const [rows, setRows] = useState<ExtractedAssumption[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
-  const [busy, setBusy] = useState<"extract" | "narrative" | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
-  const [narrative, setNarrative] = useState<NarrativeResponse | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [narrative, setNarrative] = useState<NarrativeData | null>(null);
+  const [objections, setObjections] = useState<ObjectionsData | null>(null);
 
   const table = useMemo(() => rows.filter((r) => inScope(r, drivers)), [rows, drivers]);
-  const problems = useMemo(() => (drivers.length ? findProblems(table, drivers) : ["Pick at least one value driver."]), [table, drivers]);
-
-  const caseResult = useMemo(() => {
+  const problems = useMemo(
+    () => (drivers.length ? findProblems(table, drivers) : ["Turn on at least one value driver."]),
+    [table, drivers],
+  );
+  const computed = useMemo(() => {
     if (problems.length) return null;
     try {
       const inputs = toDealInputs(table, drivers);
       return { result: buildBusinessCase(inputs), sens: sensitivity(inputs) };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : "Invalid inputs." };
+    } catch {
+      return null;
     }
   }, [problems, table, drivers]);
+
+  const name = dealName.trim() || "Untitled deal";
+  const narrativeOk = !!narrative?.check.ok;
+
+  const current = !extraction ? 0 : !computed ? 1 : !narrativeOk ? 3 : 4;
+  const stepState = (i: number): StepState => (i === current ? "current" : i < current ? "done" : "todo");
+  const steps = ["Notes", "Confirm", "Case", "Narrative", "Export"].map((label, i) => ({
+    id: ["notes", "confirm", "case", "narrative", "export"][i],
+    label,
+    state: stepState(i),
+  }));
+
+  /** Any change to the inputs invalidates what the AI wrote from them. */
+  function clearOutputs() {
+    setNarrative(null);
+    setObjections(null);
+  }
 
   function loadSample(s: Sample) {
     setNotes(s.text);
     setDealName(s.title);
-    reset();
-  }
-
-  function reset() {
+    setEditingNotes(true);
     setExtraction(null);
     setRows([]);
-    setDrivers([]);
-    setNarrative(null);
+    clearOutputs();
     setError(null);
   }
 
   async function extract() {
-    reset();
     setBusy("extract");
+    setError(null);
+    clearOutputs();
     try {
       const data = await post<ExtractionResult>("/api/extract", { notes });
       setExtraction(data);
       setRows(data.assumptions);
       setDrivers(data.drivers);
+      setEditingNotes(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Extraction failed.");
     } finally {
@@ -106,299 +113,254 @@ export function Copilot({ samples }: { samples: Sample[] }) {
     }
   }
 
-  function updateRow(key: string, patch: Partial<ExtractedAssumption>) {
-    setNarrative(null);
-    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  }
-
   function editValue(r: ExtractedAssumption, raw: string) {
     const parsed = raw.trim() === "" ? null : Number(raw);
     if (parsed !== null && !Number.isFinite(parsed)) return;
     const value = parsed !== null && r.unit === "share" ? parsed / 100 : parsed;
+    clearOutputs();
     // A seller edit replaces the quote as the source, and needs confirming again.
-    updateRow(r.key, { value, source: "seller", quote: undefined, conversion: undefined, confirmed: false });
+    setRows((prev) =>
+      prev.map((x) =>
+        x.key === r.key ? { ...x, value, source: "seller", quote: undefined, conversion: undefined, confirmed: false } : x,
+      ),
+    );
   }
 
-  function toggleDriver(d: Driver) {
-    setNarrative(null);
-    setDrivers((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
-  }
+  const requestBody = () => ({
+    dealName: name,
+    brief: brief.trim() || undefined,
+    drivers,
+    assumptions: table.map(({ key, label, value, unit, source, quote, citation, confirmed }) => ({
+      key, label, value, unit, source, quote, citation, confirmed,
+    })),
+  });
 
-  async function writeNarrative() {
-    setBusy("narrative");
+  async function run<T>(kind: Exclude<Busy, null>, url: string, set: (d: T) => void) {
+    setBusy(kind);
     setError(null);
     try {
-      const assumptions = table.map(({ key, label, value, unit, source, quote, citation, confirmed }) => ({
-        key, label, value, unit, source, quote, citation, confirmed,
-      }));
-      setNarrative(await post<NarrativeResponse>("/api/narrative", { dealName: dealName || "Untitled deal", drivers, assumptions }));
+      set(await post<T>(url, requestBody()));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Narrative failed.");
+      setError(err instanceof Error ? err.message : "Request failed.");
     } finally {
       setBusy(null);
     }
   }
 
-  async function copyNarrative() {
-    if (!narrative) return;
-    await navigator.clipboard.writeText(narrative.narrative);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  function downloadMarkdown() {
+    if (!computed || !narrative) return;
+    const md = buildMarkdown({
+      dealName: name,
+      date: today(),
+      assumptions: table,
+      ...computed,
+      narrative: narrative.narrative,
+      objections: objections?.objections,
+    });
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: exportFileName(name, "md") });
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
-  const confirmable = table.filter((r) => r.value !== null && !r.confirmed);
-  /** Active drivers with no values at all: usually a driver the seller should untick. */
-  const emptyDrivers = drivers.filter((d) => !table.some((r) => r.key.startsWith(`${d}.`) && r.value !== null));
+  function savePdf() {
+    // The browser names the PDF after the document title.
+    const prev = document.title;
+    document.title = exportFileName(name, "pdf").replace(/\.pdf$/, "");
+    window.print();
+    document.title = prev;
+  }
+
+  const words = notes.trim() ? notes.trim().split(/\s+/).length : 0;
 
   return (
-    <div className="mt-10 space-y-10">
-      {/* Step 1 */}
-      <section>
-        <StepHeading n={1} title="Paste your discovery notes" />
-        <div className="mt-3 flex flex-wrap gap-2 text-sm">
-          <span className="py-1 text-neutral-500">Try a mock call:</span>
-          {samples.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => loadSample(s)}
-              className="rounded-full border border-neutral-300 px-3 py-1 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
-            >
-              {s.title}
-            </button>
-          ))}
-        </div>
-        <input
-          value={dealName}
-          onChange={(e) => setDealName(e.target.value)}
-          placeholder="Deal name (e.g. Acme x Globex)"
-          className="mt-4 w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm dark:border-neutral-700"
-        />
-        <textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={12}
-          placeholder="Paste call notes or a transcript…"
-          className="mt-3 w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 font-mono text-sm dark:border-neutral-700"
-        />
-        <div className="mt-3 flex items-center gap-3">
-          <button
-            onClick={extract}
-            disabled={busy !== null || notes.trim().length < 40}
-            className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
-          >
-            {busy === "extract" ? "Reading the notes…" : "Extract assumptions"}
-          </button>
-          {busy === "extract" && <span className="text-sm text-neutral-500">Usually 10–20 seconds.</span>}
-        </div>
-      </section>
-
-      {error && (
-        <p role="alert" className="rounded-md bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">
-          {error}
-        </p>
-      )}
-
-      {/* Step 2 */}
-      {extraction && (
-        <section>
-          <StepHeading n={2} title="Confirm every assumption" />
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Nothing reaches the ROI engine until you confirm it. Edit any value; your edit replaces the quote as its source.
+    <>
+      <div className="print:hidden">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <p className="flex items-center gap-2 text-sm font-semibold text-ink-2">
+            <span className="text-accent">◆</span> Deal Desk Copilot
           </p>
+          <StepNav steps={steps} />
+        </header>
 
-          <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
-            <span className="text-neutral-500">Value drivers:</span>
-            {(Object.keys(DRIVER_LABELS) as Driver[]).map((d) => (
-              <label key={d} className="flex items-center gap-2">
-                <input type="checkbox" checked={drivers.includes(d)} onChange={() => toggleDriver(d)} />
-                {DRIVER_LABELS[d]}
-              </label>
-            ))}
-          </div>
-
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-neutral-500">
-                <tr>
-                  <th className="py-2 pr-3 font-medium">Assumption</th>
-                  <th className="py-2 pr-3 font-medium">Value</th>
-                  <th className="py-2 pr-3 font-medium">Source</th>
-                  <th className="py-2 font-medium">Confirmed</th>
-                </tr>
-              </thead>
-              <tbody>
-                {table.map((r) => (
-                  <tr key={r.key} className="border-t border-neutral-200 align-top dark:border-neutral-800">
-                    <td className="py-3 pr-3">
-                      <div className="font-medium">{r.label}</div>
-                      <div className="text-xs text-neutral-500">{r.key}</div>
-                    </td>
-                    <td className="py-3 pr-3">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          step="any"
-                          aria-label={`${r.label} value`}
-                          value={r.value === null ? "" : r.unit === "share" ? +(r.value * 100).toFixed(4) : r.value}
-                          onChange={(e) => editValue(r, e.target.value)}
-                          className={`w-32 rounded border bg-transparent px-2 py-1 ${
-                            r.value === null ? "border-amber-400" : "border-neutral-300 dark:border-neutral-700"
-                          }`}
-                        />
-                        <span className="whitespace-nowrap text-xs text-neutral-500">{r.unit === "share" ? "%" : r.unit}</span>
-                      </div>
-                      {r.conversion && <div className="mt-1 text-xs text-neutral-500">Code converted: {r.conversion}</div>}
-                    </td>
-                    <td className="max-w-sm py-3 pr-3">
-                      {r.quote ? (
-                        <q className="italic text-neutral-700 dark:text-neutral-300">{r.quote}</q>
-                      ) : r.value !== null ? (
-                        <span className="text-neutral-500">Entered by seller</span>
-                      ) : null}
-                      {r.value === null && r.flag && (
-                        <div className="text-amber-700 dark:text-amber-300">{r.flag}</div>
-                      )}
-                    </td>
-                    <td className="py-3">
-                      <input
-                        type="checkbox"
-                        aria-label={`Confirm ${r.label}`}
-                        checked={r.confirmed}
-                        disabled={r.value === null}
-                        onChange={(e) => updateRow(r.key, { confirmed: e.target.checked })}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {confirmable.length > 0 && (
-            <button
-              onClick={() => {
-                setNarrative(null);
-                setRows((prev) => prev.map((r) => (inScope(r, drivers) && r.value !== null ? { ...r, confirmed: true } : r)));
-              }}
-              className="mt-3 text-sm underline underline-offset-4"
-            >
-              I&apos;ve checked them: confirm all {confirmable.length} rows with values
-            </button>
-          )}
-
-          {extraction.vagueClaims.length > 0 && (
-            <div className="mt-6 rounded-md border border-neutral-200 p-4 text-sm dark:border-neutral-800">
-              <p className="font-medium">Not used as numbers</p>
-              <ul className="mt-2 space-y-2">
-                {extraction.vagueClaims.map((c) => (
-                  <li key={c.quote}>
-                    <q className="italic">{c.quote}</q>
-                    <span className="text-neutral-500"> — {c.why}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {problems.length > 0 && (
-            <div className="mt-6 rounded-md bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-              {emptyDrivers.length > 0 && (
-                <p className="mb-3">
-                  The notes have no numbers for {emptyDrivers.map((d) => DRIVER_LABELS[d]).join(" or ")}. Untick it to
-                  build the case without it, or go get the numbers from the buyer.
-                </p>
-              )}
-              <p className="font-medium">The case is blocked until these are fixed:</p>
-              <ul className="mt-2 list-disc pl-5">
-                {problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Step 3 */}
-      {caseResult && "result" in caseResult && caseResult.result && (
-        <section>
-          <StepHeading n={3} title="Business case" />
-          <table className="mt-4 w-full text-left text-sm">
-            <thead className="text-neutral-500">
-              <tr>
-                <th className="py-1 font-medium">Scenario</th>
-                <th className="py-1 font-medium">Annual benefit</th>
-                <th className="py-1 font-medium">Payback</th>
-                <th className="py-1 font-medium">3-yr net value</th>
-                <th className="py-1 font-medium">3-yr ROI</th>
-              </tr>
-            </thead>
-            <tbody>
-              {SCENARIO_ORDER.map((name) => {
-                const s = caseResult.result.scenarios[name];
-                return (
-                  <tr key={name} className="border-t border-neutral-200 dark:border-neutral-800">
-                    <td className="py-2 capitalize">{name}{name === "conservative" && <span className="ml-2 text-xs text-neutral-500">headline</span>}</td>
-                    <td className="py-2">{formatUsd(s.annualBenefit.total)}</td>
-                    <td className="py-2">{formatMonths(s.paybackMonths)}</td>
-                    <td className="py-2">{formatUsd(s.netValue)}</td>
-                    <td className="py-2">{formatPct(s.roi)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">
-            Cost of doing nothing: {formatUsd(caseResult.result.costOfInactionMonthly)} a month.{" "}
-            {caseResult.sens.flagged
-              ? `Flag: at ±25% on one input, conservative payback can reach ${formatMonths(caseResult.sens.worstPaybackMonths)}.`
-              : `Holds up: worst conservative payback at ±25% is ${formatMonths(caseResult.sens.worstPaybackMonths)}.`}
+        <div className="mt-10">
+          <h1 className="text-4xl font-semibold tracking-tight text-ink">
+            {extraction ? name : "Discovery notes in, a CFO-ready case out"}
+          </h1>
+          <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted">
+            Every number traces to a quote from the call or a value you entered. The AI handles the words, the code
+            handles the math, and nothing reaches the ROI engine until you confirm it.
           </p>
+        </div>
 
-          <div className="mt-6">
-            <StepHeading n={4} title="CFO narrative" />
-            <button
-              onClick={writeNarrative}
-              disabled={busy !== null}
-              className="mt-3 rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
-            >
-              {busy === "narrative" ? "Writing…" : narrative ? "Rewrite narrative" : "Write CFO narrative"}
-            </button>
-
-            {narrative && (
-              <div className="mt-4 rounded-lg border border-neutral-200 p-5 dark:border-neutral-800">
-                {narrative.check.ok ? (
-                  <p className="mb-4 text-sm text-emerald-700 dark:text-emerald-400">
-                    ✓ Every number below was checked against the business case table.
-                  </p>
-                ) : (
-                  <p className="mb-4 rounded bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">
-                    Do not send: these numbers are not in the table ({narrative.check.unsupported.join(", ")}). Rewrite or edit before sharing.
-                  </p>
-                )}
-                <Markdown text={narrative.narrative} />
-                <button onClick={copyNarrative} className="mt-4 text-sm underline underline-offset-4">
-                  {copied ? "Copied" : "Copy as Markdown"}
-                </button>
+        <div className="mt-8 space-y-5">
+          {/* Notes */}
+          {editingNotes ? (
+            <Card id="notes" title="Discovery notes" aside={words ? `${words.toLocaleString()} words` : undefined}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs text-muted">Try a mock call</span>
+                {samples.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => loadSample(s)}
+                    className={cx(
+                      "rounded-full border px-3 py-1 text-xs transition-colors",
+                      dealName === s.title
+                        ? "border-accent-line bg-accent-soft text-accent"
+                        : "border-line text-ink-2 hover:border-line-strong hover:bg-canvas",
+                    )}
+                  >
+                    {s.title}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
-        </section>
-      )}
-      {caseResult && "error" in caseResult && (
-        <p className="rounded-md bg-red-50 p-4 text-sm text-red-900 dark:bg-red-950 dark:text-red-100">{caseResult.error}</p>
-      )}
-    </div>
-  );
-}
+              <input
+                value={dealName}
+                onChange={(e) => setDealName(e.target.value)}
+                placeholder="Deal name, e.g. Acme × Globex"
+                className="mt-4 w-full rounded-lg border border-line-strong px-3.5 py-2.5 text-sm outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent-soft"
+              />
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={10}
+                placeholder="Paste call notes or a transcript…"
+                className="mt-3 w-full rounded-lg border border-line-strong px-3.5 py-3 font-mono text-[13px] leading-6 outline-none placeholder:font-sans placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent-soft"
+              />
 
-function StepHeading({ n, title }: { n: number; title: string }) {
-  return (
-    <h2 className="flex items-center gap-3 text-lg font-semibold">
-      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-neutral-900 text-sm text-white dark:bg-white dark:text-neutral-900">
-        {n}
-      </span>
-      {title}
-    </h2>
+              {showBrief ? (
+                <div className="mt-3">
+                  <label className="text-xs font-medium text-ink-2" htmlFor="brief">
+                    GTM Brief <span className="font-normal text-muted">(optional context, never a source of numbers)</span>
+                  </label>
+                  <textarea
+                    id="brief"
+                    value={brief}
+                    onChange={(e) => {
+                      setBrief(e.target.value);
+                      clearOutputs();
+                    }}
+                    rows={6}
+                    placeholder="Paste the account brief: company summary, priorities, contacts…"
+                    className="mt-1.5 w-full rounded-lg border border-line-strong px-3.5 py-3 text-[13px] leading-6 outline-none placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent-soft"
+                  />
+                </div>
+              ) : (
+                <button onClick={() => setShowBrief(true)} className="mt-3 text-sm font-medium text-accent hover:underline">
+                  + Add a GTM Brief
+                </button>
+              )}
+
+              <div className="mt-5 flex items-center gap-3 border-t border-line pt-5">
+                <Button onClick={extract} loading={busy === "extract"} disabled={busy !== null || notes.trim().length < 40}>
+                  {busy === "extract" ? "Reading the notes…" : "Extract assumptions"}
+                </Button>
+                {busy === "extract" ? (
+                  <span className="text-sm text-muted">Usually 10–20 seconds.</span>
+                ) : extraction ? (
+                  <Button variant="ghost" onClick={() => setEditingNotes(false)}>
+                    Cancel
+                  </Button>
+                ) : null}
+              </div>
+            </Card>
+          ) : (
+            <section
+              id="notes"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white px-6 py-4 shadow-card"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium text-ink">Discovery notes</span>
+                <span className="text-muted">· {words.toLocaleString()} words</span>
+                {brief.trim() && <Badge tone="accent">GTM Brief attached</Badge>}
+              </div>
+              <Button variant="ghost" onClick={() => setEditingNotes(true)}>
+                Edit notes
+              </Button>
+            </section>
+          )}
+
+          {error && (
+            <div role="alert">
+              <Callout tone="bad" title="Something went wrong">
+                {error}
+              </Callout>
+            </div>
+          )}
+
+          {extraction && (
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+              <AssumptionsCard
+                rows={table}
+                drivers={drivers}
+                vagueClaims={extraction.vagueClaims}
+                problems={problems}
+                onToggleDriver={(d) => {
+                  clearOutputs();
+                  setDrivers((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
+                }}
+                onEditValue={editValue}
+                onConfirm={(key, confirmed) => {
+                  clearOutputs();
+                  setRows((prev) => prev.map((r) => (r.key === key ? { ...r, confirmed } : r)));
+                }}
+                onConfirmAll={() => {
+                  clearOutputs();
+                  setRows((prev) => prev.map((r) => (inScope(r, drivers) && r.value !== null ? { ...r, confirmed: true } : r)));
+                }}
+              />
+              <div className="lg:sticky lg:top-6">
+                <CaseCard
+                  result={computed?.result ?? null}
+                  sens={computed?.sens ?? null}
+                  confirmed={table.filter((r) => r.confirmed).length}
+                  total={table.length}
+                  blockers={problems.length}
+                />
+              </div>
+            </div>
+          )}
+
+          {computed && (
+            <>
+              <NarrativeCard
+                data={narrative}
+                busy={busy === "narrative"}
+                disabled={busy !== null}
+                onWrite={() => run<NarrativeData>("narrative", "/api/narrative", setNarrative)}
+              />
+              <ObjectionsCard
+                data={objections}
+                busy={busy === "objections"}
+                disabled={busy !== null}
+                onPrepare={() => run<ObjectionsData>("objections", "/api/objections", setObjections)}
+              />
+              <ExportCard
+                ready={narrativeOk}
+                reason={
+                  narrative
+                    ? "The narrative failed the number check, so export is blocked. Rewrite it first."
+                    : "Write the narrative first. Export includes it, the scenarios, every assumption with its source, and any CFO questions you prepared."
+                }
+                onMarkdown={downloadMarkdown}
+                onPdf={savePdf}
+              />
+            </>
+          )}
+        </div>
+      </div>
+
+      {computed && narrative && narrativeOk && (
+        <OnePager
+          dealName={name}
+          date={today()}
+          assumptions={table}
+          result={computed.result}
+          sens={computed.sens}
+          narrative={narrative.narrative}
+          objections={objections?.objections ?? []}
+        />
+      )}
+    </>
   );
 }

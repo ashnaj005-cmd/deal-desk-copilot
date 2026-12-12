@@ -2,9 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { ASSUMPTION_KEYS } from "./extraction";
 import { MissingKeyError } from "./client";
+import { buildFacts, type Fact } from "./facts";
+import { AssumptionError, buildBusinessCase, sensitivity, toDealInputs } from "../roi";
 
 export const AssumptionsBody = z.object({
   dealName: z.string().max(200).default("Untitled deal"),
+  brief: z.string().max(30_000).optional(),
   drivers: z.array(z.enum(["time", "costAvoided", "revenue"])).min(1),
   assumptions: z
     .array(
@@ -36,4 +39,25 @@ export function errorResponse(err: unknown): Response {
   }
   const message = err instanceof Error ? err.message : "Something went wrong.";
   return Response.json({ error: message }, { status: 500 });
+}
+
+export type AssumptionsRequest = z.infer<typeof AssumptionsBody>;
+
+/**
+ * Parses the request and recomputes the case from the confirmed table (never
+ * trusting numbers from the browser). Returns the fact sheet or an error Response.
+ */
+export async function factsFromRequest(
+  request: Request,
+): Promise<{ body: AssumptionsRequest; facts: Fact[] } | { error: Response }> {
+  const parsed = AssumptionsBody.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return { error: Response.json({ error: "Invalid assumptions table." }, { status: 400 }) };
+  const { assumptions, drivers } = parsed.data;
+  try {
+    const inputs = toDealInputs(assumptions, drivers);
+    return { body: parsed.data, facts: buildFacts(assumptions, buildBusinessCase(inputs), sensitivity(inputs)) };
+  } catch (err) {
+    const problems = err instanceof AssumptionError ? err.problems : [err instanceof Error ? err.message : "Invalid inputs."];
+    return { error: Response.json({ error: "The case is blocked.", problems }, { status: 422 }) };
+  }
 }

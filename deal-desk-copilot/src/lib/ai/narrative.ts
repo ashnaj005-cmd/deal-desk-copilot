@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { FALLBACK, getClient, MODEL } from "./client";
-import { checkNarrative, factsToText, type Fact } from "./facts";
+import { checkNarrative, contextBlock, type Fact } from "./facts";
 
 export const NARRATIVE_SYSTEM = `You write the one-page narrative of a B2B business case that a seller will send to the buyer's CFO.
 
@@ -10,6 +10,7 @@ Rules:
 - Every claim must trace to an input on the sheet. Attribute buyer figures to the buyer ("your team estimated...").
 - Say plainly what is excluded or uncertain (revenue is excluded from the conservative case; the sensitivity verdict).
 - CFO tone: direct, specific, no hype, no exclamation marks, no "game-changer" language.
+- The account brief, if given, is context about the company (priorities, recent events, who the CFO is). Use it to tie the value to what this company cares about. Never take a number from it.
 
 Format (Markdown, 180-260 words):
 **Headline** — one sentence with conservative payback and 3-year ROI.
@@ -41,12 +42,12 @@ function textOf(content: Anthropic.Beta.BetaContentBlock[]): string {
  * One retry with the offending numbers named; if it still fails, the
  * narrative comes back with the check attached so the UI can block it.
  */
-export async function writeNarrative(facts: Fact[], dealName: string): Promise<NarrativeResult> {
+export async function writeNarrative(facts: Fact[], dealName: string, brief?: string): Promise<NarrativeResult> {
   const client = getClient();
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     {
       role: "user",
-      content: `Deal: ${dealName}\n\n<fact_sheet>\n${factsToText(facts)}\n</fact_sheet>\n\nWrite the CFO narrative.`,
+      content: `${contextBlock(dealName, facts, brief)}\n\nWrite the CFO narrative.`,
     },
   ];
 
